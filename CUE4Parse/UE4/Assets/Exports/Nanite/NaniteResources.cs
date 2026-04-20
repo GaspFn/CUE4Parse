@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Assets.Readers;
+using CUE4Parse.UE4.Assets.Utils;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Readers;
@@ -11,6 +12,7 @@ using CUE4Parse.UE4.Versions;
 using Newtonsoft.Json;
 using Serilog;
 using Newtonsoft.Json.Converters;
+using static CUE4Parse.UE4.Assets.Objects.EBulkDataFlags;
 
 namespace CUE4Parse.UE4.Assets.Exports.Nanite;
 
@@ -63,7 +65,58 @@ public class FNaniteResources
         if (!stripFlags.IsAudioVisualDataStripped())
         {
             ResourceFlags = Ar.Read<NaniteConstants.NANITE_RESOURCE_FLAG>();
-            StreamablePages = new FByteBulkData(Ar);
+
+            // For IoStore packages with BulkDataMap (Fortnite v40.x+), the StreamablePages
+            // BulkData header is a 4-byte dataIndex into the package's BulkDataMap. The
+            // upstream FByteBulkData ctor reads that header fine but then does
+            // `Ar.Position += ElementCount`, skipping past metadata that FNaniteResources
+            // still needs to read. Applying the same fix inside FByteBulkData (PR #339 /
+            // stash variant) works for meshes but broke HDR texture decoding in other
+            // code paths. To keep the fix strictly Nanite-local, we resolve the
+            // BulkDataMap entry here and lazily load the page bytes via the .ubulk
+            // payload without calling the stock ctor at all.
+            if (Ar.Owner is CUE4Parse.UE4.Assets.IoPackage { BulkDataMap.Length: > 0 } iopkg)
+            {
+                var dataIndex = Ar.Read<int>();
+                if (dataIndex >= 0 && dataIndex < iopkg.BulkDataMap.Length)
+                {
+                    var meta = iopkg.BulkDataMap[dataIndex];
+                    var bulkFlags = (EBulkDataFlags) meta.Flags;
+                    var bulkSize = (int) meta.SerialSize;
+                    var bulkOffset = (long) meta.SerialOffset;
+                    var savedAr = Ar;
+
+                    StreamablePages = new FByteBulkData(new Lazy<byte[]?>(() =>
+                    {
+                        if (bulkSize <= 0) return null;
+                        var buffer = new byte[bulkSize];
+
+                        if (bulkFlags.HasFlag(BULKDATA_PayloadInSeperateFile))
+                        {
+                            if (!savedAr.TryGetPayload(PayloadType.UBULK, out var ubulkAr))
+                                return null;
+                            var pos = ubulkAr.Length == bulkSize ? 0 : bulkOffset;
+                            ubulkAr.ReadAt(pos, buffer, 0, bulkSize);
+                            return buffer;
+                        }
+
+                        // Inline payload (rare for Nanite): read from the main archive
+                        // at the offset relative to BulkDataStartOffset.
+                        var absPos = bulkOffset + iopkg.Summary.BulkDataStartOffset;
+                        savedAr.ReadAt(absPos, buffer, 0, bulkSize);
+                        return buffer;
+                    }));
+                }
+                else
+                {
+                    StreamablePages = null;
+                }
+            }
+            else
+            {
+                StreamablePages = new FByteBulkData(Ar);
+            }
+
             RootData = Ar.ReadArray<byte>();
             PageStreamingStates = Ar.ReadArray(() => new FPageStreamingState(Ar));
             HierarchyNodes = Ar.ReadArray(() => new FPackedHierarchyNode(Ar));
