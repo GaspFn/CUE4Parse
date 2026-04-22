@@ -261,9 +261,9 @@ namespace CUE4Parse_Conversion.Meshes.glTF
             FColor[] colors, CMeshVertex vert1, CMeshVertex vert2, CMeshVertex vert3, FMeshUVFloat[][] uvs, uint[] indices)
         {
             var (uvs1, uvs2, uvs3) = PrepareUVs(vert1, vert2, vert3, uvs, indices);
-            var c1 = new VertexColorXTextureX((Vector4)colors[indices[0]]/255, uvs1);
-            var c2 = new VertexColorXTextureX((Vector4)colors[indices[1]]/255, uvs2);
-            var c3 = new VertexColorXTextureX((Vector4)colors[indices[2]]/255, uvs3);
+            var c1 = new VertexColorXTextureX((Vector4)colors[indices[0]], uvs1);
+            var c2 = new VertexColorXTextureX((Vector4)colors[indices[1]], uvs2);
+            var c3 = new VertexColorXTextureX((Vector4)colors[indices[2]], uvs3);
             return (c1, c2, c3);
         }
 
